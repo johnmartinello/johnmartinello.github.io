@@ -24,7 +24,7 @@ baseurl: "" # the subpath of your site, e.g. /blog
 url: "https://johnmartinello.github.io" # the base hostname & protocol for your site, e.g. http://example.com
 github_username:  johnmartinello
 linkedin_username: "joão-lucas-martinello-de-oliveira-927a46234"
-show_blog: false
+show_blog: true
 
 # Build settings
 theme: null
