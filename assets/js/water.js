@@ -7,22 +7,19 @@
   if (!ctx) return;
 
   var CELL = 13;
+  var DOT = 4;
   var STEP_MS = 1000 / 60;
   var MAX_STEPS = 4;
   var FRAME_GAP = 30;
   var READ_RADIUS = 18;
-  var CREST_N = 12;
-  var MIX_N = 8;
-  var SPLASH_N = 5;
-  var CREST_MAX = 1.25;
-  var GLYPHS = ["·", "~", "≈"];
-  var CREST_SCALE = (CREST_N - 1) / CREST_MAX;
-  var MIX_SCALE = MIX_N - 1;
-  var SPLASH_SCALE = SPLASH_N - 1;
-  var ALPHA_N = 32;
   var alphaMin = 0.05;
   var alphaMax = 0.62;
-  var alphaScale = (ALPHA_N - 1) / alphaMax;
+  var BAYER = new Float32Array([
+    0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46,
+    6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49,
+    17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21,
+  ]);
+  for (var bi = 0; bi < 64; bi++) BAYER[bi] = (BAYER[bi] + 0.5) / 64;
   var palette = {
     bg: "#141311",
     green0: [16, 92, 58],
@@ -61,14 +58,14 @@
   var energy = new Float32Array(0);
   var hold = new Float32Array(0);
   var readMask = new Float32Array(0);
-  var pack = new Uint32Array(0);
-  var packBucket = new Uint8Array(0);
-  var packOrder = new Uint32Array(0);
-  var alphaCount = new Int32Array(ALPHA_N);
-  var alphaStart = new Int32Array(ALPHA_N);
-  var alphaCursor = new Int32Array(ALPHA_N);
-  var atlas = null;
-  var spriteSize = CELL;
+  var tone = new Float32Array(0);
+  var dotR = new Uint8Array(0);
+  var dotG = new Uint8Array(0);
+  var dotB = new Uint8Array(0);
+  var dotCanvas = null;
+  var dotCtx = null;
+  var dotImage = null;
+  var bgRgb = [20, 19, 17];
   var textRange = document.createRange();
 
   function hash(ix, iy) {
@@ -101,6 +98,28 @@
     return Math.round(value);
   }
 
+  function parseBg(color) {
+    var raw = (color || "").trim();
+    var hex = raw.charAt(0) === "#" ? raw.slice(1) : "";
+    if (hex.length === 3) {
+      hex =
+        hex.charAt(0) +
+        hex.charAt(0) +
+        hex.charAt(1) +
+        hex.charAt(1) +
+        hex.charAt(2) +
+        hex.charAt(2);
+    }
+    if (hex.length !== 6) return bgRgb;
+    var n = parseInt(hex, 16);
+    if (isNaN(n)) return bgRgb;
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  function composite(value, bright, base) {
+    return channel(base + (value - base) * bright);
+  }
+
   function readTriplet(style, name, fallback) {
     var raw = style.getPropertyValue(name);
     if (!raw) return fallback;
@@ -126,60 +145,7 @@
     if (!isNaN(nextMin)) alphaMin = nextMin;
     if (!isNaN(nextMax)) alphaMax = nextMax;
     if (alphaMax < alphaMin + 0.05) alphaMax = alphaMin + 0.05;
-    alphaScale = (ALPHA_N - 1) / alphaMax;
-  }
-
-  function buildAtlas() {
-    readPalette();
-    if (!dpr) return;
-    spriteSize = CELL * dpr;
-    var sheet = document.createElement("canvas");
-    sheet.width = Math.ceil(GLYPHS.length * CREST_N * spriteSize);
-    sheet.height = Math.ceil(SPLASH_N * MIX_N * spriteSize);
-    var actx = sheet.getContext("2d");
-    if (!actx) return;
-    actx.clearRect(0, 0, sheet.width, sheet.height);
-    actx.font = "500 " + 13 * dpr + "px ui-monospace, Cascadia Mono, Segoe UI Mono, monospace";
-    actx.textAlign = "center";
-    actx.textBaseline = "middle";
-
-    for (var si = 0; si < SPLASH_N; si++) {
-      var splash = si / SPLASH_SCALE;
-      for (var mi = 0; mi < MIX_N; mi++) {
-        var mix = mi / MIX_SCALE;
-        var sy = (si * MIX_N + mi) * spriteSize + spriteSize * 0.5;
-        for (var ci = 0; ci < CREST_N; ci++) {
-          var crest = (ci / (CREST_N - 1)) * CREST_MAX;
-          var greenR = palette.green0[0] + crest * palette.greenD[0];
-          var greenG = palette.green0[1] + crest * palette.greenD[1];
-          var greenB = palette.green0[2] + crest * palette.greenD[2];
-          var blueR = palette.blue0[0] + crest * palette.blueD[0];
-          var blueG = palette.blue0[1] + crest * palette.blueD[1];
-          var blueB = palette.blue0[2] + crest * palette.blueD[2];
-          var red = greenR + (blueR - greenR) * mix;
-          var green = greenG + (blueG - greenG) * mix;
-          var blue = greenB + (blueB - greenB) * mix;
-          if (splash > 0.05) {
-            var splashR = palette.splash0[0] + mix * palette.splashD[0];
-            var splashG = palette.splash0[1] + mix * palette.splashD[1];
-            var splashB = palette.splash0[2] + mix * palette.splashD[2];
-            red = red * (1 - splash) + splashR * splash;
-            green = green * (1 - splash) + splashG * splash;
-            blue = blue * (1 - splash) + splashB * splash;
-          }
-          actx.fillStyle =
-            "rgb(" + channel(red) + "," + channel(green) + "," + channel(blue) + ")";
-          for (var g = 0; g < GLYPHS.length; g++) {
-            actx.fillText(
-              GLYPHS[g],
-              (g * CREST_N + ci) * spriteSize + spriteSize * 0.5,
-              sy
-            );
-          }
-        }
-      }
-    }
-    atlas = sheet;
+    bgRgb = parseBg(palette.bg);
   }
 
   function applyResize() {
@@ -201,12 +167,11 @@
     ) {
       return false;
     }
-    var dprChanged = nextDpr !== dpr || !atlas;
     dpr = nextDpr;
     canvas.width = nextW;
     canvas.height = nextH;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (dprChanged) buildAtlas();
+    ctx.imageSmoothingEnabled = false;
     if (nextCols !== cols || nextRows !== rows) {
       cols = nextCols;
       rows = nextRows;
@@ -216,9 +181,10 @@
       energy = new Float32Array(count);
       readMask = new Float32Array(count);
       hold = new Float32Array(count);
-      pack = new Uint32Array(count);
-      packBucket = new Uint8Array(count);
-      packOrder = new Uint32Array(count);
+      tone = new Float32Array(count);
+      dotR = new Uint8Array(count);
+      dotG = new Uint8Array(count);
+      dotB = new Uint8Array(count);
       for (var y = 0; y < rows; y++) {
         var row = y * cols;
         for (var x = 0; x < cols; x++) hold[row + x] = 0.9 + hash(x, y) * 0.03;
@@ -398,30 +364,15 @@
     time += STEP_MS / 1000;
   }
 
-  function draw() {
-    var viewW = canvas.clientWidth;
-    var viewH = canvas.clientHeight;
-    if (viewW < 1 || viewH < 1) return;
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = palette.bg;
-    ctx.fillRect(0, 0, viewW, viewH);
-    if (!atlas) return;
-
+  function shadeCells() {
     var field = warp;
     var hits = energy;
     var mask = readMask;
     var t = time;
-    var size = spriteSize;
-    var sheet = atlas;
-    var packN = 0;
-
+    var base = bgRgb;
     for (var y = 0; y < rows; y++) {
-      var py = (y + 0.5) * CELL;
-      if (py > viewH) break;
       var row = y * cols;
       for (var x = 0; x < cols; x++) {
-        var px = (x + 0.5) * CELL;
-        if (px > viewW) break;
         var i = row + x;
         var swell = field[i];
         var hit = hits[i];
@@ -435,83 +386,121 @@
             crest = Math.pow((wave - 0.22) / 0.78, 1.15) * (0.4 + chop * 0.85);
           }
         }
-        if (crest < 0.16 && hit < 0.08 && swell < 0.16) continue;
-
         var tide = fbm(x * 0.018 + 5.4, y * 0.016 - t * 0.01);
         var mix = fade(tide);
         var splashAmt = hit < 1 ? hit : 1;
-        var edge = crest / 0.85;
-        if (edge > 1) edge = 1;
-        if (edge < 0) edge = 0;
-        edge = fade(edge);
-        var alpha = 0.05 + edge * 0.4 + splashAmt * 0.38 + swell * 0.08;
-        if (alpha > 0.62) alpha = 0.62;
+        var swellAmt = swell < 1 ? swell : 1;
+        var drive = crest * 0.55 + splashAmt * 0.9 + swellAmt * 0.35;
+        if (drive > 1) drive = 1;
+        var value = 0.46 + drive * 0.54;
         var speak = mask[i];
+        var bright = alphaMin + (0.42 + drive * 0.58) * (alphaMax - alphaMin);
+        if (bright > alphaMax) bright = alphaMax;
         if (speak < 1) {
-          alpha *= 0.5 + 0.5 * speak;
-          if (alpha < 0.05) continue;
-          alpha *= 0.62 + 0.38 * speak;
+          value *= 0.18 + 0.82 * speak;
+          bright = alphaMin + (bright - alphaMin) * (0.35 + 0.65 * speak);
         }
-        alpha = alphaMin + ((alpha - 0.05) / 0.57) * (alphaMax - alphaMin);
-        if (alpha > alphaMax) alpha = alphaMax;
+        if (value > 1) value = 1;
+        tone[i] = value;
 
-        var glyph = 0;
-        if (hit > 0.4 || crest > 0.82) glyph = 2;
-        else if (hit > 0.1 || crest > 0.4) glyph = 1;
-        var crestIndex = crest * CREST_SCALE + 0.5;
-        if (crestIndex < 0) crestIndex = 0;
-        if (crestIndex > CREST_N - 1) crestIndex = CREST_N - 1;
-        var mixIndex = mix * MIX_SCALE + 0.5;
-        if (mixIndex > MIX_N - 1) mixIndex = MIX_N - 1;
-        var splashIndex = splashAmt <= 0.05 ? 0 : splashAmt * SPLASH_SCALE + 0.5;
-        if (splashIndex > SPLASH_N - 1) splashIndex = SPLASH_N - 1;
-        var bucket = alpha * alphaScale + 0.5;
-        if (bucket > ALPHA_N - 1) bucket = ALPHA_N - 1;
+        var greenR = palette.green0[0] + crest * palette.greenD[0];
+        var greenG = palette.green0[1] + crest * palette.greenD[1];
+        var greenB = palette.green0[2] + crest * palette.greenD[2];
+        var blueR = palette.blue0[0] + crest * palette.blueD[0];
+        var blueG = palette.blue0[1] + crest * palette.blueD[1];
+        var blueB = palette.blue0[2] + crest * palette.blueD[2];
+        var red = greenR + (blueR - greenR) * mix;
+        var green = greenG + (blueG - greenG) * mix;
+        var blue = greenB + (blueB - greenB) * mix;
+        if (splashAmt > 0.05) {
+          var splashR = palette.splash0[0] + mix * palette.splashD[0];
+          var splashG = palette.splash0[1] + mix * palette.splashD[1];
+          var splashB = palette.splash0[2] + mix * palette.splashD[2];
+          red = red * (1 - splashAmt) + splashR * splashAmt;
+          green = green * (1 - splashAmt) + splashG * splashAmt;
+          blue = blue * (1 - splashAmt) + splashB * splashAmt;
+        }
+        dotR[i] = composite(red, bright, base[0]);
+        dotG[i] = composite(green, bright, base[1]);
+        dotB[i] = composite(blue, bright, base[2]);
+      }
+    }
+  }
 
-        packBucket[packN] = bucket;
-        pack[packN] =
-          (splashIndex | 0) |
-          ((mixIndex | 0) << 3) |
-          ((crestIndex | 0) << 6) |
-          (glyph << 10) |
-          (y << 12) |
-          (x << 22);
-        packN++;
+  function ensureDots(w, h) {
+    if (!dotCanvas) {
+      dotCanvas = document.createElement("canvas");
+      dotCtx = dotCanvas.getContext("2d", { alpha: false });
+    }
+    if (!dotCtx) return false;
+    if (dotCanvas.width !== w || dotCanvas.height !== h) {
+      dotCanvas.width = w;
+      dotCanvas.height = h;
+      dotImage = dotCtx.createImageData(w, h);
+    }
+    return !!dotImage;
+  }
+
+  function draw() {
+    var viewW = canvas.clientWidth | 0;
+    var viewH = canvas.clientHeight | 0;
+    if (viewW < 1 || viewH < 1 || !cols) return;
+    if (!ensureDots(viewW, viewH)) return;
+    shadeCells();
+
+    var w = dotCanvas.width;
+    var h = dotCanvas.height;
+    var data = dotImage.data;
+    var bgR = bgRgb[0];
+    var bgG = bgRgb[1];
+    var bgB = bgRgb[2];
+    var pixels = w * h;
+    for (var p = 0, q = 0; p < pixels; p++, q += 4) {
+      data[q] = bgR;
+      data[q + 1] = bgG;
+      data[q + 2] = bgB;
+      data[q + 3] = 255;
+    }
+
+    var dotsX = ((w + DOT - 1) / DOT) | 0;
+    var dotsY = ((h + DOT - 1) / DOT) | 0;
+    for (var y = 0; y < dotsY; y++) {
+      var cy = ((y * DOT) / CELL) | 0;
+      if (cy >= rows) cy = rows - 1;
+      var row = cy * cols;
+      var py = y * DOT + 1;
+      if (py + 1 >= h) continue;
+      var gy = (y & 7) * 8;
+      for (var x = 0; x < dotsX; x++) {
+        var cx = ((x * DOT) / CELL) | 0;
+        if (cx >= cols) cx = cols - 1;
+        if (tone[row + cx] <= BAYER[gy + (x & 7)]) continue;
+        var px = x * DOT + 1;
+        if (px + 1 >= w) continue;
+        var o = (py * w + px) * 4;
+        var r = dotR[row + cx];
+        var g = dotG[row + cx];
+        var b = dotB[row + cx];
+        data[o] = r;
+        data[o + 1] = g;
+        data[o + 2] = b;
+        data[o + 4] = r;
+        data[o + 5] = g;
+        data[o + 6] = b;
+        var o2 = o + w * 4;
+        data[o2] = r;
+        data[o2 + 1] = g;
+        data[o2 + 2] = b;
+        data[o2 + 4] = r;
+        data[o2 + 5] = g;
+        data[o2 + 6] = b;
       }
     }
 
-    alphaCount.fill(0);
-    for (var p = 0; p < packN; p++) alphaCount[packBucket[p]]++;
-    var packed = 0;
-    for (var b = 0; b < ALPHA_N; b++) {
-      alphaStart[b] = packed;
-      alphaCursor[b] = packed;
-      packed += alphaCount[b];
-    }
-    for (var p = 0; p < packN; p++) {
-      var b = packBucket[p];
-      packOrder[alphaCursor[b]++] = pack[p];
-    }
-    for (var b = 0; b < ALPHA_N; b++) {
-      var end = alphaStart[b] + alphaCount[b];
-      if (alphaStart[b] === end) continue;
-      ctx.globalAlpha = b / alphaScale;
-      for (var p = alphaStart[b]; p < end; p++) {
-        var bits = packOrder[p];
-        ctx.drawImage(
-          sheet,
-          (((bits >>> 10) & 3) * CREST_N + ((bits >>> 6) & 15)) * size,
-          ((bits & 7) * MIX_N + ((bits >>> 3) & 7)) * size,
-          size,
-          size,
-          (bits >>> 22) * CELL,
-          ((bits >>> 12) & 1023) * CELL,
-          CELL,
-          CELL
-        );
-      }
-    }
-    ctx.globalAlpha = 1;
+    dotCtx.putImageData(dotImage, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(dotCanvas, 0, 0, viewW, viewH);
   }
 
   function frame(now) {
@@ -576,7 +565,6 @@
 
   document.addEventListener("themechange", function () {
     readPalette();
-    if (dpr) buildAtlas();
     paint();
   });
   window.addEventListener("resize", requestResize);
@@ -617,12 +605,11 @@
     new ResizeObserver(markMask).observe(document.body);
   }
   if (document.fonts) {
-    var refreshGlyphs = function () {
-      buildAtlas();
+    var refreshMask = function () {
       markMask();
     };
-    document.fonts.addEventListener("loadingdone", refreshGlyphs);
-    document.fonts.ready.then(refreshGlyphs);
+    document.fonts.addEventListener("loadingdone", refreshMask);
+    document.fonts.ready.then(refreshMask);
   }
 
   readPalette();
