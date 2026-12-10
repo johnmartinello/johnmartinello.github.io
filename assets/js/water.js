@@ -14,8 +14,14 @@
   var READ_RADIUS = 18;
   var alphaMin = 0.05;
   var alphaMax = 0.62;
+  var BAYER = new Float32Array([
+    0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46,
+    6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49,
+    17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21,
+  ]);
+  for (var bi = 0; bi < 64; bi++) BAYER[bi] = (BAYER[bi] + 0.5) / 64;
   var palette = {
-    bg: "#141311",
+    bg: "#070706",
     green0: [16, 92, 58],
     greenD: [14, 70, 18],
     blue0: [22, 96, 150],
@@ -59,7 +65,7 @@
   var dotCanvas = null;
   var dotCtx = null;
   var dotImage = null;
-  var bgRgb = [20, 19, 17];
+  var bgRgb = [7, 7, 6];
   var textRange = document.createRange();
 
   function hash(ix, iy) {
@@ -484,16 +490,12 @@
       if (py + 1 >= h) continue;
       for (var x = 0; x < dotsX; x++) {
         var sx = (x * DOT + DOT * 0.5) / CELL - 0.5;
-        if (sample4(tone, sx, sy) <= hash(x, y)) continue;
+        if (sample4(tone, sx, sy) <= BAYER[((y & 7) << 3) + (x & 7)]) continue;
         var px = x * DOT + 1;
         if (px + 1 >= w) continue;
-        var speak = sample4(readMask, sx, sy);
-        if (speak < 0) speak = 0;
-        if (speak > 1) speak = 1;
-        speak = speak * speak * (3 - 2 * speak);
-        var r = (bgR + (sample4(dotR, sx, sy) - bgR) * speak) | 0;
-        var g = (bgG + (sample4(dotG, sx, sy) - bgG) * speak) | 0;
-        var b = (bgB + (sample4(dotB, sx, sy) - bgB) * speak) | 0;
+        var r = sample4(dotR, sx, sy) | 0;
+        var g = sample4(dotG, sx, sy) | 0;
+        var b = sample4(dotB, sx, sy) | 0;
         var o = (py * w + px) * 4;
         data[o] = r;
         data[o + 1] = g;

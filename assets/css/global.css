@@ -5,7 +5,7 @@
     --inset-shift: min(25vw, 30rem);
     --inset-width: min(22rem, 50vw);
     color-scheme: dark;
-    --bg: #141311;
+    --bg: #070706;
     --fg: #f4efe6;
     --muted: #9c968c;
     --line: rgba(244, 239, 230, 0.16);
@@ -13,7 +13,7 @@
     --code-bg: rgba(244, 239, 230, 0.06);
     --pre-bg: rgba(244, 239, 230, 0.04);
     --selection: rgba(244, 239, 230, 0.18);
-    --water-bg: #141311;
+    --water-bg: #070706;
     --water-green-0: 16, 92, 58;
     --water-green-d: 14, 70, 18;
     --water-blue-0: 22, 96, 150;
