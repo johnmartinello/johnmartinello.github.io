@@ -14,12 +14,6 @@
   var READ_RADIUS = 18;
   var alphaMin = 0.05;
   var alphaMax = 0.62;
-  var BAYER = new Float32Array([
-    0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46,
-    6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49,
-    17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21,
-  ]);
-  for (var bi = 0; bi < 64; bi++) BAYER[bi] = (BAYER[bi] + 0.5) / 64;
   var palette = {
     bg: "#141311",
     green0: [16, 92, 58],
@@ -367,7 +361,6 @@
   function shadeCells() {
     var field = warp;
     var hits = energy;
-    var mask = readMask;
     var t = time;
     var base = bgRgb;
     for (var y = 0; y < rows; y++) {
@@ -393,15 +386,10 @@
         var drive = crest * 0.55 + splashAmt * 0.9 + swellAmt * 0.35;
         if (drive > 1) drive = 1;
         var value = 0.46 + drive * 0.54;
-        var speak = mask[i];
-        var bright = alphaMin + (0.42 + drive * 0.58) * (alphaMax - alphaMin);
-        if (bright > alphaMax) bright = alphaMax;
-        if (speak < 1) {
-          value *= 0.18 + 0.82 * speak;
-          bright = alphaMin + (bright - alphaMin) * (0.35 + 0.65 * speak);
-        }
         if (value > 1) value = 1;
         tone[i] = value;
+        var bright = alphaMin + (0.42 + drive * 0.58) * (alphaMax - alphaMin);
+        if (bright > alphaMax) bright = alphaMax;
 
         var greenR = palette.green0[0] + crest * palette.greenD[0];
         var greenG = palette.green0[1] + crest * palette.greenD[1];
@@ -441,6 +429,32 @@
     return !!dotImage;
   }
 
+  function sample4(arr, x, y) {
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    var x0 = x | 0;
+    var y0 = y | 0;
+    var tx = x - x0;
+    var ty = y - y0;
+    if (x0 >= cols - 1) {
+      x0 = cols - 1;
+      tx = 0;
+    }
+    if (y0 >= rows - 1) {
+      y0 = rows - 1;
+      ty = 0;
+    }
+    var x1 = x0 + 1;
+    if (x1 >= cols) x1 = x0;
+    var y1 = y0 + 1;
+    if (y1 >= rows) y1 = y0;
+    var row0 = y0 * cols;
+    var row1 = y1 * cols;
+    var a = arr[row0 + x0] + (arr[row0 + x1] - arr[row0 + x0]) * tx;
+    var b = arr[row1 + x0] + (arr[row1 + x1] - arr[row1 + x0]) * tx;
+    return a + (b - a) * ty;
+  }
+
   function draw() {
     var viewW = canvas.clientWidth | 0;
     var viewH = canvas.clientHeight | 0;
@@ -465,22 +479,22 @@
     var dotsX = ((w + DOT - 1) / DOT) | 0;
     var dotsY = ((h + DOT - 1) / DOT) | 0;
     for (var y = 0; y < dotsY; y++) {
-      var cy = ((y * DOT) / CELL) | 0;
-      if (cy >= rows) cy = rows - 1;
-      var row = cy * cols;
+      var sy = (y * DOT + DOT * 0.5) / CELL - 0.5;
       var py = y * DOT + 1;
       if (py + 1 >= h) continue;
-      var gy = (y & 7) * 8;
       for (var x = 0; x < dotsX; x++) {
-        var cx = ((x * DOT) / CELL) | 0;
-        if (cx >= cols) cx = cols - 1;
-        if (tone[row + cx] <= BAYER[gy + (x & 7)]) continue;
+        var sx = (x * DOT + DOT * 0.5) / CELL - 0.5;
+        if (sample4(tone, sx, sy) <= hash(x, y)) continue;
         var px = x * DOT + 1;
         if (px + 1 >= w) continue;
+        var speak = sample4(readMask, sx, sy);
+        if (speak < 0) speak = 0;
+        if (speak > 1) speak = 1;
+        speak = speak * speak * (3 - 2 * speak);
+        var r = (bgR + (sample4(dotR, sx, sy) - bgR) * speak) | 0;
+        var g = (bgG + (sample4(dotG, sx, sy) - bgG) * speak) | 0;
+        var b = (bgB + (sample4(dotB, sx, sy) - bgB) * speak) | 0;
         var o = (py * w + px) * 4;
-        var r = dotR[row + cx];
-        var g = dotG[row + cx];
-        var b = dotB[row + cx];
         data[o] = r;
         data[o + 1] = g;
         data[o + 2] = b;
